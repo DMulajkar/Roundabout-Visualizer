@@ -49,6 +49,7 @@ export default function App() {
 
   const handleClear = useCallback(() => {
     mapViewRef.current?.resetSim();
+    mapViewRef.current?.clearMap();
     setStep('draw');
     setSelection(null);
     setRoads(null);
@@ -105,6 +106,7 @@ export default function App() {
           stats={stats}
           simRunning={simRunning}
           simSpeed={simSpeed}
+          arms={roundaboutData.arms}
           onStart={handleSimStart}
           onPause={handleSimPause}
           onReset={handleSimReset}

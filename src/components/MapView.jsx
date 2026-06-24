@@ -3,7 +3,7 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import 'leaflet-draw/dist/leaflet.draw.css';
 import 'leaflet-draw';
-import { Simulation } from '../lib/simulation';
+import { Simulation, ARM_COLORS } from '../lib/simulation';
 
 const ROAD_COLORS = {
   motorway: '#ff6b35', trunk: '#ff9f1c', primary: '#ffdc5e',
@@ -35,17 +35,15 @@ const MapView = forwardRef(function MapView(
       maxZoom: 19,
     }).addTo(map);
 
-    const locate = () => {
-      if (navigator.geolocation) {
-        navigator.geolocation.getCurrentPosition(
-          ({ coords }) => map.setView([coords.latitude, coords.longitude], 16),
-          () => map.setView([40.758, -73.9855], 16)
-        );
-      } else {
-        map.setView([40.758, -73.9855], 16);
-      }
-    };
-    locate();
+    let alive = true;
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        ({ coords }) => { if (alive) map.setView([coords.latitude, coords.longitude], 16); },
+        () => { if (alive) map.setView([40.758, -73.9855], 16); }
+      );
+    } else {
+      map.setView([40.758, -73.9855], 16);
+    }
 
     // Draw controls
     const drawnItems = new L.FeatureGroup().addTo(map);
@@ -77,6 +75,7 @@ const MapView = forwardRef(function MapView(
     resize();
 
     return () => {
+      alive = false;
       map.remove();
       mapRef.current = null;
     };
@@ -102,29 +101,55 @@ const MapView = forwardRef(function MapView(
     if (!roundaboutData) return;
 
     const group = L.featureGroup();
+    const center = [roundaboutData.center[1], roundaboutData.center[0]]; // [lat, lng]
+    const rMeters = roundaboutData.radiusKm * 1000;
 
-    // Approach arms (drawn under the circle)
-    for (const arm of roundaboutData.arms) {
-      L.polyline(
-        [[arm.entryPoint[1], arm.entryPoint[0]], [arm.circlePoint[1], arm.circlePoint[0]]],
-        { color: '#9ca3af', weight: 10, opacity: 0.9 }
-      ).addTo(group);
-      // Center dashes
-      L.polyline(
-        [[arm.entryPoint[1], arm.entryPoint[0]], [arm.circlePoint[1], arm.circlePoint[0]]],
-        { color: '#fbbf24', weight: 1, opacity: 0.6, dashArray: '4 8' }
-      ).addTo(group);
-    }
+    // Approach arms — curved bezier road surface + center dashes + volume label
+    roundaboutData.arms.forEach((arm, i) => {
+      const curve = (arm.curvePoints ?? [arm.entryPoint, arm.circlePoint])
+        .map(p => [p[1], p[0]]); // [lng,lat] → [lat,lng] for Leaflet
 
-    // Roundabout ring (road surface)
+      L.polyline(curve, { color: '#2d2d2d', weight: 16, opacity: 1, lineCap: 'butt' }).addTo(group);
+      L.polyline(curve, { color: '#e5e7eb', weight: 0.8, opacity: 0.5 }).addTo(group);
+      L.polyline(curve, { color: '#facc15', weight: 1.5, opacity: 0.85, dashArray: '8 10' }).addTo(group);
+
+      // Yield line at circle entry
+      L.circleMarker([arm.circlePoint[1], arm.circlePoint[0]], {
+        radius: 5, color: '#fff', weight: 2, fill: false, opacity: 0.7, dashArray: '3 3',
+      }).addTo(group);
+
+      // Volume label at arm entry
+      const color = ARM_COLORS[i % ARM_COLORS.length];
+      L.marker([arm.entryPoint[1], arm.entryPoint[0]], {
+        icon: L.divIcon({
+          className: '',
+          html: `<div style="background:${color};color:#fff;font:bold 10px/1.4 sans-serif;padding:2px 6px;border-radius:99px;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,0.5)">${arm.trafficVolume} veh/hr</div>`,
+          iconAnchor: [0, 0],
+        }),
+        interactive: false,
+      }).addTo(group);
+    });
+
+    // Road circle — asphalt disc
     L.geoJSON(roundaboutData.circle, {
-      style: { color: '#6b7280', weight: 12, fillColor: '#374151', fillOpacity: 0.9 },
+      style: { color: '#444', weight: 3, fillColor: '#2d2d2d', fillOpacity: 1 },
     }).addTo(group);
 
-    // Center island
-    L.geoJSON(roundaboutData.island, {
-      style: { color: '#4b5563', weight: 2, fillColor: '#1f2937', fillOpacity: 1 },
+    // Outer curb ring
+    L.circle(center, { radius: rMeters, color: '#888', weight: 1.5, opacity: 0.6, fill: false }).addTo(group);
+
+    // Dashed white lane line at ~65% radius
+    L.circle(center, {
+      radius: rMeters * 0.65, color: '#f0f0f0', weight: 1.5, opacity: 0.55, fill: false, dashArray: '6 14',
     }).addTo(group);
+
+    // Center island — green grass
+    L.geoJSON(roundaboutData.island, {
+      style: { color: '#1a3a24', weight: 2, fillColor: '#3d7a4f', fillOpacity: 1 },
+    }).addTo(group);
+
+    // Inner curb ring
+    L.circle(center, { radius: rMeters * 0.3, color: '#888', weight: 1.5, opacity: 0.5, fill: false }).addTo(group);
 
     group.addTo(map);
     layersRef.current.roundabout = group;
@@ -193,6 +218,11 @@ const MapView = forwardRef(function MapView(
       if (ctx && canvasRef.current) ctx.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
     },
     setSimSpeed(s) { simRef.current?.setSpeed(s); },
+    clearMap() {
+      drawnItemsRef.current?.clearLayers();
+      if (layersRef.current.roads) { mapRef.current?.removeLayer(layersRef.current.roads); layersRef.current.roads = null; }
+      if (layersRef.current.roundabout) { mapRef.current?.removeLayer(layersRef.current.roundabout); layersRef.current.roundabout = null; }
+    },
   }), [roundaboutData, handleSimUpdate, onStatsUpdate]);
 
   return (

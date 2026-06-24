@@ -119,12 +119,14 @@ export class Simulation {
     const { center, radiusKm } = this.rb;
     const arcPoints = buildArc(center, radiusKm, entryArm.bearing, exitArm.bearing, 24);
 
+    // Use bezier curve points for entry/exit so vehicles merge tangentially
+    const entryCurve = entryArm.curvePoints ?? [entryArm.entryPoint, entryArm.circlePoint];
+    const exitCurve = exitArm.curvePoints ? [...exitArm.curvePoints].reverse() : [exitArm.circlePoint, exitArm.entryPoint];
+
     const waypoints = [
-      entryArm.entryPoint,
-      entryArm.circlePoint,
-      ...arcPoints,
-      exitArm.circlePoint,
-      exitArm.entryPoint,
+      ...entryCurve,
+      ...arcPoints.slice(1),    // skip first point — same as entryCurve last point
+      ...exitCurve.slice(1),    // skip first point — same as arcPoints last point
     ];
 
     let totalLen = 0;

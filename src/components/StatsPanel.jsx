@@ -1,4 +1,4 @@
-export default function StatsPanel({ stats, simRunning, simSpeed, onStart, onPause, onReset, onSpeedChange }) {
+export default function StatsPanel({ stats, simRunning, simSpeed, arms, onStart, onPause, onReset, onSpeedChange }) {
   return (
     <div className="w-60 bg-gray-900 border-l border-gray-700 flex flex-col p-5 gap-5 shrink-0">
       <h2 className="text-xs font-bold text-gray-400 uppercase tracking-widest">Simulation</h2>
@@ -48,9 +48,22 @@ export default function StatsPanel({ stats, simRunning, simSpeed, onStart, onPau
         </div>
       </div>
 
-      <div className="mt-auto">
-        <ArmLegend />
-      </div>
+      {arms?.length > 0 && (
+        <div className="mt-auto">
+          <div className="text-xs text-gray-500 mb-2 uppercase tracking-wider">Input Volume / Arm</div>
+          <div className="flex flex-col gap-1">
+            {arms.map((arm, i) => (
+              <div key={i} className="flex items-center justify-between text-xs">
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: ARM_COLORS[i % ARM_COLORS.length] }} />
+                  <span className="text-gray-400 capitalize">{arm.highway}</span>
+                </div>
+                <span className="text-white font-semibold tabular-nums">{arm.trafficVolume} veh/hr</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -67,20 +80,3 @@ function StatCard({ label, value, unit, accent }) {
 }
 
 const ARM_COLORS = ['#ef4444', '#3b82f6', '#22c55e', '#f59e0b', '#a855f7', '#ec4899'];
-const ARM_LABELS = ['Arm 1', 'Arm 2', 'Arm 3', 'Arm 4', 'Arm 5', 'Arm 6'];
-
-function ArmLegend() {
-  return (
-    <div>
-      <div className="text-xs text-gray-500 mb-2">Vehicle colors by entry arm</div>
-      <div className="flex flex-wrap gap-1.5">
-        {ARM_COLORS.map((c, i) => (
-          <div key={i} className="flex items-center gap-1 text-xs text-gray-400">
-            <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: c }} />
-            {ARM_LABELS[i]}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
