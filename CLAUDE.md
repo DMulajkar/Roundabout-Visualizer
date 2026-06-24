@@ -44,6 +44,21 @@ All internal coordinates are **`[lng, lat]`** (GeoJSON/turf order). Convert to *
 
 Each vehicle follows: `entryArm.curvePoints` (bezier approach) → arc around circle (CCW) → `exitArm.curvePoints` reversed (exit). Positions are in `[lng, lat]` degree space; the canvas converts to pixels via `map.latLngToContainerPoint()` each frame.
 
-### Environment
+## Roadmap
+
+| Status | Feature |
+|---|---|
+| ✅ | TomTom Traffic API integration with OSM fallback |
+| ✅ | Intersection-based roundabout placement (not bbox centroid) |
+| ✅ | Bezier-curved approach arms with tangential circle entry |
+| ✅ | Per-arm input volume labels (map + stats panel) |
+| ✅ | Time period shifter — AM Rush / Midday / PM Rush / Night / Weekend multipliers applied live to spawn rate |
+| 🔲 | Multi-lane circulatory road (2-lane roundabout geometry) |
+| 🔲 | Satellite/hybrid tile layer toggle |
+| 🔲 | Export roundabout as GeoJSON or SVG for use in CAD tools |
+| 🔲 | Historical traffic comparison (TomTom historical flow API) |
+| 🔲 | Conflict point analysis — visualize vehicle path intersections |
+
+## Environment
 
 `VITE_TOMTOM_KEY` in `.env` — free tier key for TomTom Traffic Flow API (2,500 req/day). The app works without it, using OSM road-type estimates instead.

@@ -6,6 +6,7 @@ import StatsPanel from './components/StatsPanel';
 import { fetchRoadsInBbox } from './lib/overpass';
 import { generateRoundabout } from './lib/roundabout';
 import { enrichArmsWithTraffic } from './lib/traffic';
+import { TIME_PERIODS } from './lib/simulation';
 
 export default function App() {
   const [step, setStep] = useState('draw');
@@ -16,6 +17,7 @@ export default function App() {
   const [error, setError] = useState(null);
   const [simRunning, setSimRunning] = useState(false);
   const [simSpeed, setSimSpeed] = useState(1);
+  const [timePeriodId, setTimePeriodId] = useState('current');
   const [stats, setStats] = useState({ throughput: 0, avgDelay: '—', activeVehicles: 0 });
   const mapViewRef = useRef(null);
 
@@ -80,6 +82,12 @@ export default function App() {
     mapViewRef.current?.setSimSpeed(speed);
   }, []);
 
+  const handleTimePeriodChange = useCallback((id) => {
+    setTimePeriodId(id);
+    const period = TIME_PERIODS.find(p => p.id === id);
+    mapViewRef.current?.setTimePeriod(period?.multiplier ?? 1);
+  }, []);
+
   return (
     <div className="flex h-screen bg-gray-900 text-white overflow-hidden">
       <Sidebar
@@ -107,6 +115,8 @@ export default function App() {
           simRunning={simRunning}
           simSpeed={simSpeed}
           arms={roundaboutData.arms}
+          timePeriodId={timePeriodId}
+          onTimePeriodChange={handleTimePeriodChange}
           onStart={handleSimStart}
           onPause={handleSimPause}
           onReset={handleSimReset}

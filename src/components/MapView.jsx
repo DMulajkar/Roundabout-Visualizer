@@ -218,6 +218,7 @@ const MapView = forwardRef(function MapView(
       if (ctx && canvasRef.current) ctx.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
     },
     setSimSpeed(s) { simRef.current?.setSpeed(s); },
+    setTimePeriod(mult) { simRef.current?.setTimePeriod(mult); },
     clearMap() {
       drawnItemsRef.current?.clearLayers();
       if (layersRef.current.roads) { mapRef.current?.removeLayer(layersRef.current.roads); layersRef.current.roads = null; }

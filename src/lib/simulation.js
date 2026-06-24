@@ -4,6 +4,15 @@ const VEHICLE_SPEED_KM_PER_S = 0.012; // ~43 km/h
 const MAX_VEHICLES = 120;
 export const ARM_COLORS = ['#ef4444', '#3b82f6', '#22c55e', '#f59e0b', '#a855f7', '#ec4899'];
 
+export const TIME_PERIODS = [
+  { id: 'current',      label: 'Current',  sub: 'live / base',  multiplier: 1.0  },
+  { id: 'morning_rush', label: 'AM Rush',  sub: '7–9 AM',       multiplier: 1.6  },
+  { id: 'midday',       label: 'Midday',   sub: '10 AM–3 PM',   multiplier: 0.8  },
+  { id: 'evening_rush', label: 'PM Rush',  sub: '4–7 PM',       multiplier: 1.5  },
+  { id: 'night',        label: 'Night',    sub: '9 PM–6 AM',    multiplier: 0.25 },
+  { id: 'weekend',      label: 'Weekend',  sub: 'Sat–Sun',      multiplier: 0.85 },
+];
+
 export class Simulation {
   constructor(roundaboutData, onUpdate, onStatsUpdate) {
     this.rb = roundaboutData;
@@ -19,6 +28,7 @@ export class Simulation {
     this._startTime = null;
     this._accumulators = roundaboutData.arms.map(() => 0);
     this._statsInterval = null;
+    this._timeMult = 1;
   }
 
   start() {
@@ -47,6 +57,8 @@ export class Simulation {
   }
 
   setSpeed(s) { this.speed = s; }
+
+  setTimePeriod(multiplier) { this._timeMult = multiplier; }
 
   // Returns { pos: [lng, lat], segFrom: [lng, lat], segTo: [lng, lat] }
   getPositionAndHeading(vehicle) {
@@ -93,7 +105,7 @@ export class Simulation {
   _spawn(dt) {
     if (this.vehicles.length >= MAX_VEHICLES) return;
     this.rb.arms.forEach((arm, i) => {
-      this._accumulators[i] += (arm.trafficVolume / 3600) * dt;
+      this._accumulators[i] += (arm.trafficVolume * this._timeMult / 3600) * dt;
       while (this._accumulators[i] >= 1 && this.vehicles.length < MAX_VEHICLES) {
         this._accumulators[i] -= 1;
         this.vehicles.push(this._makeVehicle(i));

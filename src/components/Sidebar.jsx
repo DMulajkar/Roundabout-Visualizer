@@ -108,9 +108,9 @@ export default function Sidebar({ step, loading, error, onGenerate, onClear }) {
         {step !== 'draw' && (
           <button
             onClick={onClear}
-            className="text-xs text-gray-500 hover:text-gray-300 transition-colors text-left"
+            className="w-full rounded-xl py-2 px-4 text-sm font-medium border border-gray-600 text-gray-400 hover:border-red-500 hover:text-red-400 hover:bg-red-950/20 transition-colors"
           >
-            ← Start over
+            Clear &amp; Start Over
           </button>
         )}
       </div>
