@@ -129,16 +129,25 @@ export class Simulation {
 
   _buildPath(entryArm, exitArm) {
     const { center, radiusKm } = this.rb;
-    const arcPoints = buildArc(center, radiusKm, entryArm.bearing, exitArm.bearing, 24);
+    const laneKm = this.rb.circulatoryRadiusKm ?? radiusKm; // drive in the lane, not on the curb
+    const roadWidthM = this.rb.roadWidthM ?? 9;
+    const eB = entryArm.bearing, xB = exitArm.bearing;
+    const arc = buildArc(center, laneKm, eB, xB, 28);
 
-    // Use bezier curve points for entry/exit so vehicles merge tangentially
-    const entryCurve = entryArm.curvePoints ?? [entryArm.entryPoint, entryArm.circlePoint];
-    const exitCurve = exitArm.curvePoints ? [...exitArm.curvePoints].reverse() : [exitArm.circlePoint, exitArm.entryPoint];
+    // Cars travel in lanes offset from the centerline, NOT on it — the centerline is
+    // where the landscaped median sits. Entry = right of inbound travel (bearing-90);
+    // exit = right of outbound travel (bearing+90). Opposite sides => never on the median.
+    const d = (from, km, brng) => turf.destination(turf.point(from), km, brng, { units: 'kilometers' }).geometry.coordinates;
+    const q = (roadWidthM * 0.24) / 1000; // lane-centre offset
+    const entryOuter = d(entryArm.entryPoint, q, eB - 90);
+    const entryRing = d(d(center, radiusKm * 0.92, eB), q, eB - 90);
+    const exitRing = d(d(center, radiusKm * 0.92, xB), q, xB + 90);
+    const exitOuter = d(exitArm.entryPoint, q, xB + 90);
 
     const waypoints = [
-      ...entryCurve,
-      ...arcPoints.slice(1),    // skip first point — same as entryCurve last point
-      ...exitCurve.slice(1),    // skip first point — same as arcPoints last point
+      entryOuter, entryRing,
+      ...arc,                   // circulate
+      exitRing, exitOuter,
     ];
 
     let totalLen = 0;

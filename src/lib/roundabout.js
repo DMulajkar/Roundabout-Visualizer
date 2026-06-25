@@ -5,29 +5,145 @@ export const TRAFFIC_BY_HIGHWAY = {
   tertiary: 300, residential: 200, unclassified: 150,
 };
 
+// Approach road full widths (meters) by road class — drives the roundabout scale.
+const WIDTH_BY_HIGHWAY = {
+  motorway: 14, trunk: 12, primary: 11, secondary: 9,
+  tertiary: 8, residential: 6.5, unclassified: 6,
+};
+
 export function generateRoundabout(selectionFeature, roadsGeoJSON) {
   // Place center at the actual road intersection, not bbox centroid
   const center = findBestCenter(selectionFeature, roadsGeoJSON);
 
-  const bbox = turf.bbox(selectionFeature);
-  const [west, south, east, north] = bbox;
-  const widthKm = turf.distance([west, south], [east, south], { units: 'kilometers' });
-  const heightKm = turf.distance([west, south], [west, north], { units: 'kilometers' });
-  const radiusKm = Math.min(widthKm, heightKm) * 0.30;
+  // Find arms first (bearings + road class), then size the circle to the road width.
+  const arms = findArms(center, selectionFeature, roadsGeoJSON);
+  const finalArms = arms.length >= 2 ? arms : defaultArms(center);
 
-  const arms = findArms(center, selectionFeature, roadsGeoJSON, radiusKm);
-  const finalArms = arms.length >= 2 ? arms : defaultArms(center, radiusKm);
+  // Scale: a single-lane roundabout inscribed radius is ~2.4× the approach width.
+  const roadWidthM = Math.max(...finalArms.map(a => WIDTH_BY_HIGHWAY[a.highway] ?? 8), 8);
 
-  const circle = turf.circle(center, radiusKm, { steps: 64, units: 'kilometers' });
-  const island = turf.circle(center, radiusKm * 0.3, { steps: 32, units: 'kilometers' });
+  // Eminent domain: the whole circle (+ curb margin) must stay inside the parcel.
+  // The center is the road intersection, which can be off-center — so cap the radius
+  // at the distance from center to the nearest boundary, less a half-road margin.
+  let domainRadiusKm = Infinity;
+  try {
+    const boundary = turf.polygonToLine(selectionFeature);
+    const snap = turf.nearestPointOnLine(boundary, center, { units: 'kilometers' });
+    domainRadiusKm = snap.properties.dist - roadWidthM / 2 / 1000;
+  } catch (_) {}
+  // Target a real single-lane inscribed radius (~2.8× approach width), floor of 16 m so
+  // the ring is always big enough to actually drive cars around — but never exceed the
+  // parcel (eminent domain caps only the circle).
+  const radiusKm = Math.min(Math.max(roadWidthM * 2.8, 16) / 1000, domainRadiusKm);
+
+  // Now that radius is known, place each arm. Approaches are STRAIGHT and radial:
+  // a through-road's two arms stay collinear, so it reads as one road crossing the
+  // circle instead of a forked pair (the old bezier flare made one road look like two).
+  // Eminent domain constrains only the circle — legs may run outside the parcel so they
+  // reach the real roads. Extend each entry one road-width past the boundary to tie in.
+  finalArms.forEach(arm => {
+    arm.widthM = WIDTH_BY_HIGHWAY[arm.highway] ?? 8;
+    arm.entryPoint = dest(arm.entryPoint, arm.widthM / 1000, arm.bearing);
+    arm.circlePoint = dest(center.geometry.coordinates, radiusKm, arm.bearing);
+    arm.curvePoints = [arm.entryPoint, arm.circlePoint]; // straight radial centerline
+  });
+
+  // Procedural metric proportions (classic single-lane: big island, thin ring road)
+  const islandRadiusKm = radiusKm * 0.62;
+  const apronRadiusKm = radiusKm * 0.72;
+  const circulatoryRadiusKm = radiusKm * 0.86; // lane centerline (where cars drive)
+
+  // Decorate each arm with metric road geometry + markings
+  finalArms.forEach(arm => decorateArm(center, arm, radiusKm));
 
   return {
     center: center.geometry.coordinates, // [lng, lat]
     radiusKm,
+    roadWidthM,
+    islandRadiusKm,
+    apronRadiusKm,
+    circulatoryRadiusKm,
     arms: finalArms,
-    circle,
-    island,
   };
+}
+
+const dest = (fromCoords, km, bearing) =>
+  turf.destination(turf.point(fromCoords), km, bearing, { units: 'kilometers' }).geometry.coordinates;
+
+// Build a flat-capped road ribbon polygon from a centerline by offsetting each
+// vertex ±halfWidth along the local perpendicular. Returns a closed ring [lng,lat].
+export function offsetRibbon(centerline, halfWidthM) {
+  const hwKm = halfWidthM / 1000;
+  const left = [], right = [];
+  for (let i = 0; i < centerline.length; i++) {
+    const prev = centerline[Math.max(0, i - 1)];
+    const next = centerline[Math.min(centerline.length - 1, i + 1)];
+    const dir = turf.bearing(turf.point(prev), turf.point(next)); // local travel heading
+    left.push(dest(centerline[i], hwKm, dir - 90));
+    right.push(dest(centerline[i], hwKm, dir + 90));
+  }
+  return [...left, ...right.reverse(), left[0]];
+}
+
+// Add metric road geometry + markings to an arm. Coords are [lng, lat].
+// `arm.bearing` points outward from center toward the arm's outer end. Arms are
+// straight and radial, so everything is parametrised by distance-from-center along
+// the bearing axis, with signed lateral offset perpendicular (+ = bearing+90 side).
+function decorateArm(center, arm, radiusKm) {
+  const c = center.geometry.coordinates;
+  const wM = arm.widthM;
+  const half = wM / 2;
+  const onAxis = km => dest(c, km, arm.bearing);
+  const lat = (pt, m) => offsetAlong(pt, m / 1000, arm.bearing + 90); // signed metres across road
+
+  const entryDistKm = turf.distance(turf.point(c), turf.point(arm.entryPoint), { units: 'kilometers' });
+  const legLenKm = Math.max(entryDistKm - radiusKm, wM / 1000);
+
+  // Asphalt ribbon — straight, from under the ring disc out to the entry point.
+  arm.approachRoad = offsetRibbon([arm.entryPoint, onAxis(radiusKm * 0.82)], half);
+
+  // Landscaped median down the centre. Cars pass on both sides; the sim keeps them off
+  // it. Nose pinched toward the circle, widening outward — a real splitter/refuge.
+  const medHalf = Math.max(wM * 0.09, 0.7);
+  const medNoseKm = radiusKm + wM * 0.2 / 1000;
+  const medTailKm = radiusKm + legLenKm * 0.55;
+  const steps = 5;
+  const spine = [];
+  for (let i = 0; i <= steps; i++) spine.push(onAxis(medNoseKm + (medTailKm - medNoseKm) * i / steps));
+  const body = offsetRibbon(spine, medHalf);
+  arm.splitter = [spine[0], ...body.slice(1)]; // pinch nose at the circle
+
+  // Crosswalk — white zebra bars across the full road, set back from the ring edge.
+  const cwKm = radiusKm + Math.min(Math.max(wM * 1.4, 3) / 1000, legLenKm * 0.7);
+  const cwCenter = onAxis(cwKm);
+  const barLenKm = wM * 0.5 / 1000;
+  const nBars = Math.max(5, Math.round(wM / 1.6));
+  arm.crosswalk = [];
+  for (let i = 0; i < nBars; i++) {
+    const off = -half + (wM * i) / (nBars - 1);
+    const bc = lat(cwCenter, off);
+    arm.crosswalk.push([dest(bc, barLenKm, arm.bearing), dest(bc, barLenKm, arm.bearing + 180)]);
+  }
+
+  // Yield "shark teeth" across the entry lane (bearing-90 side) at the ring edge.
+  const yCenter = onAxis(radiusKm + wM * 0.25 / 1000);
+  const toothKm = wM * 0.10 / 1000;
+  const nTeeth = 4;
+  arm.yieldTeeth = [];
+  for (let i = 0; i < nTeeth; i++) {
+    const base = lat(yCenter, -half * 0.5 - i * wM * 0.11);
+    arm.yieldTeeth.push([
+      dest(base, toothKm, arm.bearing + 90),
+      dest(base, toothKm, arm.bearing - 90),
+      dest(base, toothKm * 2, arm.bearing + 180), // tip toward oncoming circle traffic
+    ]);
+  }
+}
+
+// Offset a point by `meters` (signed) along a bearing.
+function offsetAlong(coords, meters, bearing) {
+  if (meters === 0) return coords;
+  return dest(coords, Math.abs(meters) / 1000, meters < 0 ? bearing + 180 : bearing);
 }
 
 // Find where roads actually cross inside the selection — that's the natural roundabout center.
@@ -59,7 +175,9 @@ function findBestCenter(polygon, roads) {
   return turf.point([lng, lat]);
 }
 
-function findArms(center, polygon, roads, radiusKm) {
+// Find arms (entry point on the selection boundary + bearing + road class).
+// circlePoint/curvePoints are filled in later, once the radius is known.
+function findArms(center, polygon, roads) {
   let boundary;
   try { boundary = turf.polygonToLine(polygon); } catch (_) { return []; }
 
@@ -69,18 +187,11 @@ function findArms(center, polygon, roads, radiusKm) {
       if (!turf.booleanIntersects(road, polygon)) continue;
       const intersections = turf.lineIntersect(road, boundary);
       for (const pt of intersections.features) {
-        const bearing = turf.bearing(center, pt);
-        const circleEdge = turf.destination(center, radiusKm, bearing, { units: 'kilometers' });
-        const entryPoint = pt.geometry.coordinates;
-        const circlePoint = circleEdge.geometry.coordinates;
         arms.push({
-          entryPoint,
-          circlePoint,
-          bearing,
+          entryPoint: pt.geometry.coordinates,
+          bearing: turf.bearing(center, pt),
           highway: road.properties.highway,
           trafficVolume: TRAFFIC_BY_HIGHWAY[road.properties.highway] ?? 200,
-          // Bezier curve waypoints for smooth tangential entry into the circle
-          curvePoints: computeArmCurve(entryPoint, circlePoint, bearing),
         });
       }
     } catch (_) {}
@@ -89,43 +200,13 @@ function findArms(center, polygon, roads, radiusKm) {
   return deduplicateArms(arms, 20);
 }
 
-function defaultArms(center, radiusKm) {
-  return [0, 90, 180, 270].map(bearing => {
-    const entryPt = turf.destination(center, radiusKm * 2, bearing, { units: 'kilometers' });
-    const circlePt = turf.destination(center, radiusKm, bearing, { units: 'kilometers' });
-    const entryPoint = entryPt.geometry.coordinates;
-    const circlePoint = circlePt.geometry.coordinates;
-    return {
-      entryPoint,
-      circlePoint,
-      bearing,
-      highway: 'primary',
-      trafficVolume: 600,
-      curvePoints: computeArmCurve(entryPoint, circlePoint, bearing),
-    };
-  });
-}
-
-// Quadratic bezier that curves each approach arm to enter the circle tangentially.
-// For a CCW roundabout, vehicles yield-and-merge by curving to the right just before entry.
-// The control point is offset 35% of the arm length to the right of the approach direction.
-function computeArmCurve(entryPoint, circlePoint, bearing, steps = 14) {
-  const mid = turf.midpoint(turf.point(entryPoint), turf.point(circlePoint));
-  const armKm = turf.distance(turf.point(entryPoint), turf.point(circlePoint), { units: 'kilometers' });
-  // Right of approach (CCW entry): bearing - 90
-  const ctrl = turf.destination(mid, armKm * 0.35, bearing - 90, { units: 'kilometers' });
-  const p1 = ctrl.geometry.coordinates;
-
-  const points = [];
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    const u = 1 - t;
-    points.push([
-      u * u * entryPoint[0] + 2 * u * t * p1[0] + t * t * circlePoint[0],
-      u * u * entryPoint[1] + 2 * u * t * p1[1] + t * t * circlePoint[1],
-    ]);
-  }
-  return points;
+function defaultArms(center) {
+  return [0, 90, 180, 270].map(bearing => ({
+    entryPoint: turf.destination(center, 0.06, bearing, { units: 'kilometers' }).geometry.coordinates,
+    bearing,
+    highway: 'primary',
+    trafficVolume: 600,
+  }));
 }
 
 function deduplicateArms(arms, minDeg) {
@@ -138,4 +219,18 @@ function deduplicateArms(arms, minDeg) {
     if (!tooClose) result.push(arm);
   }
   return result;
+}
+
+// Self-check for the ribbon primitive — call __check() from a console to verify.
+export function __check() {
+  const line = [[0, 0], [0, 0.001], [0, 0.002]]; // 3 pts heading north
+  const ring = offsetRibbon(line, 5);
+  console.assert(ring.length === 2 * line.length + 1, 'ribbon should be 2N+1 (closed)');
+  console.assert(
+    ring[0][0] !== ring[ring.length - 1 - line.length][0],
+    'left and right edges should differ in lng'
+  );
+  // lateral-offset handedness: +90 must move east (+lng) — entry/exit lanes depend on it
+  console.assert(offsetAlong([0, 0], 0.001, 90)[0] > 0, 'offsetAlong +90 should move +lng (east)');
+  return ring;
 }
